@@ -113,8 +113,9 @@ See the [engine release](https://github.com/busystack/busystack_git/releases/tag
 On Ubuntu 24.04, install the native prerequisites listed in
 [CI](.github/workflows/check.yml). The typography tests require
 `fonts-noto-core` for regular and bold Noto Sans Arabic. They load the Latin
-Ubuntu faces from Yaru. The full workflow also runs real repository fixtures,
-native AT-SPI tests, Clang ThinLTO and a GTK plugin loading test.
+Ubuntu faces from Yaru. Native icon verification uses Adwaita and the
+`librsvg2-common` SVG loader. The full workflow also runs real repository
+fixtures, native AT-SPI tests, Clang ThinLTO and a GTK plugin loading test.
 
 ```sh
 dart format --output=none --set-exit-if-changed .
