@@ -2,8 +2,11 @@
 """Adversarial ownership checks; no Flutter rendering or source allowlists."""
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+sys.dont_write_bytecode = True
 from check_consumer_consistency import check_screen_ownership, check_workspace_ownership, check_review_ownership, check_feature_contracts
 from package_root import package_root
 

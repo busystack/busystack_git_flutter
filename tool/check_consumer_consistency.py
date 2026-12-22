@@ -3,6 +3,10 @@
 import argparse
 from pathlib import Path
 import re
+import sys
+
+# Consumers can run this tool directly from the read-only Pub checkout.
+sys.dont_write_bytecode = True
 from package_root import package_root
 
 def check_screen_ownership(source, location):
