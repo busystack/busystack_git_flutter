@@ -1,42 +1,90 @@
 name: Shared Git desktop views
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - name: Native accessibility prerequisites
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev cmake ninja-build xvfb at-spi2-core dbus-daemon clang llvm libsecret-1-dev pkg-config libcurl4-openssl-dev libssl-dev libexpat1-dev zlib1g-dev openssh-server
-      - run: python3 tool/checkout_shared_dependencies.py
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          flutter-version: '3.47.5'
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: '3.50.1'
           channel: stable
-          cache: true
-      - run: flutter pub get --enforce-lockfile
-      - run: dart format --set-exit-if-changed .
-      - run: python3 tool/test_consumer_consistency.py
-      - run: dart run tool/test_native_presentation_audit.dart
-      - run: dart run tool/check_native_presentation.dart
-      - run: flutter analyze
-      - name: Controlled Git and supervisor for real-index tests
+      - name: Linux build, accessibility and typography prerequisites
         run: |
-          python3 ../busystack_git/tool/build_runtime.py --build-dir "$PWD/build/git-native"
-          printf 'BUSYSTACK_GIT_EXECUTABLE=%s/build/git-native/git-runtime/bin/git\n' "$PWD" >> "$GITHUB_ENV"
-          printf 'BUSYSTACK_TEST_GIT=%s/build/git-native/git-runtime/bin/git\n' "$PWD" >> "$GITHUB_ENV"
-          printf 'BUSYSTACK_TEST_GIT_256=%s/build/git-native/git-runtime/bin/git\n' "$PWD" >> "$GITHUB_ENV"
-          printf 'BUSYSTACK_GIT_HELPER_PATH=%s/build/git-native/busystack-git-helper\n' "$PWD" >> "$GITHUB_ENV"
-      - run: flutter test --concurrency=1
+          sudo apt-get update
+          sudo apt-get install -y adwaita-icon-theme at-spi2-core clang-18 cmake dbus-daemon fonts-noto-core gcc libcurl4-openssl-dev libexpat1-dev libgtk-3-dev librsvg2-common libsecret-1-dev libssl-dev lld-18 make ninja-build pkg-config xauth xvfb zlib1g-dev
+          for weight in Regular Bold; do
+            font="/usr/share/fonts/truetype/noto/NotoSansArabic-$weight.ttf"
+            dpkg -L fonts-noto-core | grep -Fx "$font"
+            test -r "$font"
+          done
+          test -r /usr/share/icons/Adwaita/symbolic/actions/sidebar-show-symbolic.svg
+          gtk_config="$RUNNER_TEMP/git-gtk-config"
+          mkdir -p "$gtk_config/gtk-3.0"
+          printf '[Settings]\ngtk-icon-theme-name=Adwaita\n' > "$gtk_config/gtk-3.0/settings.ini"
+          loader_dir="$(pkg-config --variable=gdk_pixbuf_moduledir gdk-pixbuf-2.0)"
+          loader_query="$(dirname "$(dirname "$loader_dir")")/gdk-pixbuf-query-loaders"
+          "$loader_query" > "$gtk_config/loaders.cache"
+          grep -F libpixbufloader-svg.so "$gtk_config/loaders.cache"
+          printf 'GIT_TEST_GTK_CONFIG=%s\n' "$gtk_config" >> "$GITHUB_ENV"
+      - name: Resolve locked dependencies online and offline
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter pub get --offline --enforce-lockfile
+      - name: Format, analyze and check presentation ownership
+        run: |
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze --no-pub
+          python3 tool/test_consumer_consistency.py
+          python3 tool/check_consumer_consistency.py
+          dart run tool/test_native_presentation_audit.dart
+          dart run tool/check_native_presentation.dart
+      - name: Build the controlled runtime from Pub's resolved engine
+        run: |
+          engine="$(python3 tool/package_root.py busystack_git)"
+          python3 "$engine/tool/build_runtime.py" --build-dir "$RUNNER_TEMP/git-native"
+          cmake --install "$RUNNER_TEMP/git-native" --prefix "$RUNNER_TEMP/git-installed" --component Runtime
+          runtime="$RUNNER_TEMP/git-installed/libexec/git-runtime"
+          cmp "$engine/native/vendor/GIT-COPYING" "$runtime/share/licenses/GIT-COPYING"
+          test -z "$(git --no-optional-locks -C "$engine" status --porcelain)"
+          {
+            printf 'BUSYSTACK_GIT_EXECUTABLE=%s/bin/git\n' "$runtime"
+            printf 'BUSYSTACK_TEST_GIT=%s/bin/git\n' "$runtime"
+            printf 'BUSYSTACK_GIT_HELPER_PATH=%s/libexec/busystack/busystack-git-helper\n' "$RUNNER_TEMP/git-installed"
+          } >> "$GITHUB_ENV"
       - name: Native GTK accessibility
         run: |
+          export XDG_CONFIG_HOME="$GIT_TEST_GTK_CONFIG"
+          export GDK_PIXBUF_MODULE_FILE="$GIT_TEST_GTK_CONFIG/loaders.cache"
           cmake -S linux/native -B build/native -G Ninja
           cmake --build build/native
-          dbus-run-session -- xvfb-run -a ctest --test-dir build/native --output-on-failure
-      - name: Native Clang release with LTO
+          GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a ctest --test-dir build/native --output-on-failure
+      - name: Native Clang release with ThinLTO and installed plugin
         run: |
-          export CC=clang CXX=clang++
+          export XDG_CONFIG_HOME="$GIT_TEST_GTK_CONFIG"
+          export GDK_PIXBUF_MODULE_FILE="$GIT_TEST_GTK_CONFIG/loaders.cache"
+          export CC=clang-18 CXX=clang++-18
           export CXXFLAGS="$(dpkg-buildflags --get CXXFLAGS) -flto=thin"
-          export LDFLAGS="$(dpkg-buildflags --get LDFLAGS) -flto=thin"
+          export LDFLAGS="$(dpkg-buildflags --get LDFLAGS) -flto=thin --ld-path=/usr/bin/ld.lld-18"
           cmake -S linux/native -B build/native-lto -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native-lto
-          dbus-run-session -- xvfb-run -a ctest --test-dir build/native-lto --output-on-failure
+          GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a ctest --test-dir build/native-lto --output-on-failure
+          bash tool/test_linux_plugin.sh
+      - name: Widget and real-repository tests
+        run: |
+          flutter test --no-pub --concurrency=1 --reporter expanded
+          flutter test --no-pub --concurrency=1 --reporter expanded \
+            --dart-define="BUSYSTACK_TEST_GIT=$BUSYSTACK_TEST_GIT" \
+            --dart-define="BUSYSTACK_GIT_HELPER_PATH=$BUSYSTACK_GIT_HELPER_PATH" \
+            tool/commit_real_repository_test.dart \
+            tool/comparison_real_repository_test.dart \
+            tool/conflict_grouping_real_repository_test.dart

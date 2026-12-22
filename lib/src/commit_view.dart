@@ -16,6 +16,7 @@ import 'workflow_ui.dart';
 import 'history_actions.dart';
 import 'native_table.dart';
 import 'operation_banner.dart';
+import 'path_tree.dart';
 import 'text_undo.dart';
 import 'dismissal.dart';
 
@@ -1213,11 +1214,8 @@ final class _GitChangeTreeState extends State<GitChangeTree> {
       ..clear()
       ..add('$group:${target.path.key}');
     _collapsed.remove(group);
-    var directory = '';
-    for (final part in target.path.parent.split('/')) {
-      if (part.isEmpty) continue;
-      directory = directory.isEmpty ? part : '$directory/$part';
-      _collapsed.remove('$group/$directory');
+    for (final directory in gitTreeParents(target.path)) {
+      _collapsed.remove('$group/${directory.display}');
     }
     final index = _rows().indexWhere(
       (r) => r.key == '$group:${target.path.key}',
@@ -1249,7 +1247,7 @@ final class _GitChangeTreeState extends State<GitChangeTree> {
     };
     for (final group in groups.entries) {
       final entries = group.value.toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
+        ..sort((a, b) => compareGitTreePaths(a.path, b.path));
       if (entries.isEmpty && group.key != GitMessages.staged) continue;
       rows.add(
         _ChangeRow(
@@ -1262,28 +1260,31 @@ final class _GitChangeTreeState extends State<GitChangeTree> {
         ),
       );
       if (_collapsed.contains(group.key)) continue;
-      final seenDirectories = <String>{};
+      final parents = {
+        for (final entry in entries)
+          entry.path: gitTreeParents(entry.path).toList(),
+      };
+      final counts = <RepoPath, int>{};
+      for (final directories in parents.values) {
+        for (final directory in directories) {
+          counts.update(directory, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+      final seenDirectories = <RepoPath>{};
       for (final change in entries) {
-        var directory = '';
         var depth = 1;
         var hidden = false;
-        for (final part in change.path.parent.split('/')) {
-          if (part.isEmpty) continue;
-          directory = directory.isEmpty ? part : '$directory/$part';
-          final directoryKey = '${group.key}/$directory';
+        for (final directory in parents[change.path]!) {
+          final directoryKey = '${group.key}/${directory.display}';
           if (!hidden && seenDirectories.add(directory)) {
             rows.add(
               _ChangeRow(
                 directoryKey,
-                part,
+                directory.basename,
                 group.key,
                 null,
                 depth,
-                count: entries
-                    .where(
-                      (entry) => entry.path.display.startsWith('$directory/'),
-                    )
-                    .length,
+                count: counts[directory]!,
               ),
             );
           }
@@ -1865,15 +1866,12 @@ final class _GitChangeTreeState extends State<GitChangeTree> {
             (group == GitMessages.unstaged && !change.unstaged) ||
             (group == GitMessages.untracked && !change.untracked))
           continue;
-        final path = change.path.display;
         final selected =
             keys.contains('$group:${change.path.key}') ||
             keys.contains(group) ||
-            keys.any(
-              (key) =>
-                  key.startsWith('$group/') &&
-                  path.startsWith('${key.substring(group.length + 1)}/'),
-            );
+            gitTreeParents(
+              change.path,
+            ).any((directory) => keys.contains('$group/${directory.display}'));
         if (selected) {
           chosen.add(
             _ChangeRow(

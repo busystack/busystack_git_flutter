@@ -1,6 +1,6 @@
 name: busystack_git_flutter
 description: Shared desktop Git review and workflow views for BusyStack.
-version: 0.2.0
+version: 0.3.0
 publish_to: none
 repository: https://github.com/busystack/busystack_git_flutter
 environment:
@@ -13,7 +13,10 @@ dependencies:
   flutter:
     sdk: flutter
   busystack_git:
-    path: ../busystack_git
+    git:
+      url: https://github.com/busystack/busystack_git.git
+      tag_pattern: v{{version}}
+    version: ^0.1.1
 dev_dependencies:
   analyzer: 12.1.0
   flutter_test:

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:busystack_git/busystack_git.dart';
 import 'package:flutter/foundation.dart';
 import 'host.dart';
+import 'path_tree.dart';
 
 /// An immutable version of one message slot. An amend slot belongs to its
 /// reviewed HEAD, independently of the normal commit message.
@@ -226,7 +227,13 @@ final class GitSession extends ChangeNotifier {
     _watch ??= client
         .watch(repository)
         .listen(
-          (_) => unawaited(refresh()),
+          (_) {
+            if (running || _refresh != null) {
+              _refreshQueued = true;
+            } else {
+              unawaited(refresh());
+            }
+          },
           onError: (Object e) {
             if (!_disposed) {
               failure = _failure(e);
@@ -510,6 +517,7 @@ final class GitSession extends ChangeNotifier {
   }
 
   Future<void> refresh({bool clearOperationFailure = false}) {
+    if (_disposed) return Future<void>.value();
     if (clearOperationFailure) {
       _operationFailure = null;
       failure = null;
@@ -521,10 +529,20 @@ final class GitSession extends ChangeNotifier {
     if (_refresh case final current?) return current;
     late Future<void> current;
     current = _load().whenComplete(() {
-      if (identical(_refresh, current)) _refresh = null;
+      if (identical(_refresh, current)) {
+        _refresh = null;
+        _refreshIfQueued();
+      }
     });
     _refresh = current;
     return current;
+  }
+
+  void _refreshIfQueued() {
+    if (!_disposed && !running && _refreshQueued) {
+      _refreshQueued = false;
+      unawaited(refresh());
+    }
   }
 
   Future<void> _load() async {
@@ -569,7 +587,7 @@ final class GitSession extends ChangeNotifier {
           .where(
             (change) =>
                 change.path == requested ||
-                change.path.display.startsWith('${requested.display}/'),
+                gitPathWithin(change.path, requested),
           )
           .toList();
       if (matches.isEmpty) resolved.add(requested);
@@ -677,10 +695,7 @@ final class GitSession extends ChangeNotifier {
         running = false;
         progress = null;
         notifyListeners();
-        if (_refreshQueued) {
-          _refreshQueued = false;
-          unawaited(refresh());
-        }
+        _refreshIfQueued();
       }
     }
   }

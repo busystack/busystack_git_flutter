@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'context_menu_keys.dart';
 import 'host.dart';
 import 'messages.dart';
+import 'path_tree.dart';
 import 'presentation.dart';
 import 'session.dart';
 
@@ -71,9 +72,10 @@ final class _HistoricalTreeState extends State<GitHistoricalChangeTree> {
 
   void _restore() {
     _rowCache = null;
-    _focusedKey =
-        widget.session.viewState['inspectorFocusedRow'] as String? ??
-        (widget.selected == null ? null : 'file:${widget.selected!.key}');
+    _focusedKey = switch (widget.session.viewState['inspectorFocusedRow']) {
+      final String key => key,
+      _ => widget.selected == null ? null : 'file:${widget.selected!.key}',
+    };
     _collapsed.clear();
     final saved = widget.session.viewState['inspectorCollapsedDirectories'];
     if (saved is List) _collapsed.addAll(saved.whereType<String>());
@@ -101,19 +103,18 @@ final class _HistoricalTreeState extends State<GitHistoricalChangeTree> {
       return _rowCache!;
     _rowSource = widget.files;
     final rows = <_HistoricalRow>[];
-    final seen = <String>{};
-    final files = [...widget.files]..sort((a, b) => a.path.compareTo(b.path));
+    final seen = <RepoPath>{};
+    final files = [...widget.files]
+      ..sort((a, b) => compareGitTreePaths(a.path, b.path));
     for (final file in files) {
-      var directory = '';
       var depth = 0;
       var hidden = false;
-      // RepoPath display is losslessly escaped and never used as a Git pathspec.
-      for (final part in file.path.parent.split('/')) {
-        if (part.isEmpty) continue;
-        directory = directory.isEmpty ? part : '$directory/$part';
+      for (final directory in gitTreeParents(file.path)) {
         if (!hidden && seen.add(directory))
-          rows.add(_HistoricalRow(directory, part, depth));
-        hidden |= _collapsed.contains(directory);
+          rows.add(
+            _HistoricalRow(directory.display, directory.basename, depth),
+          );
+        hidden |= _collapsed.contains(directory.display);
         depth++;
       }
       if (!hidden)

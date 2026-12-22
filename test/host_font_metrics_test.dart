@@ -15,33 +15,45 @@ class MetricsPresentation extends fixture.TestGitPresentation {
   ThemeData theme(BuildContext context) => Theme.of(context);
 }
 
-Future<void>? _fonts;
-Future<void> fonts() => _fonts ??= loadFonts();
-
 Future<void> loadFonts() async {
+  // Read each input before registering any family. A missing prerequisite fails
+  // this test's setup directly, without leaving a pending load in the binding.
+  final arabicFaces = <ByteData>[];
+  for (final weight in ['Regular', 'Bold']) {
+    final file = File(
+      '/usr/share/fonts/truetype/noto/NotoSansArabic-$weight.ttf',
+    );
+    if (!await file.exists()) {
+      throw StateError(
+        'Install fonts-noto-core for typography tests: ${file.path}',
+      );
+    }
+    arabicFaces.add(ByteData.sublistView(await file.readAsBytes()));
+  }
+  final latinFaces = [
+    await rootBundle.load('packages/yaru/assets/fonts/Ubuntu-R.ttf'),
+    await rootBundle.load('packages/yaru/assets/fonts/Ubuntu-B.ttf'),
+  ];
   for (final family in ['Ubuntu', 'packages/yaru/Ubuntu']) {
     final latin = FontLoader(family);
-    latin.addFont(rootBundle.load('packages/yaru/assets/fonts/Ubuntu-R.ttf'));
-    latin.addFont(rootBundle.load('packages/yaru/assets/fonts/Ubuntu-B.ttf'));
+    for (final face in latinFaces) {
+      latin.addFont(Future.value(face));
+    }
     await latin.load();
   }
   final arabic = FontLoader('Noto Sans Arabic');
-  for (final name in ['Regular', 'Bold']) {
-    arabic.addFont(
-      File('/usr/share/fonts/truetype/noto/NotoSansArabic-$name.ttf')
-          .readAsBytes()
-          .then((data) => ByteData.sublistView(Uint8List.fromList(data))),
-    );
+  for (final face in arabicFaces) {
+    arabic.addFont(Future.value(face));
   }
   await arabic.load();
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(loadFonts);
   testWidgets(
     'row height contains actual Arabic fallback glyphs and bold groups at native scale 2',
     (tester) async {
-      await tester.runAsync(fonts);
       final base = fixture.host(presentation: const MetricsPresentation());
       final host = GitHost(
         presentation: base.presentation,
@@ -114,7 +126,6 @@ void main() {
   testWidgets('native footer width measures its exact painted label style', (
     tester,
   ) async {
-    await tester.runAsync(fonts);
     const label = 'إنشاء إيداع ودفع';
     final nativeHost = fixture.host(presentation: const YaruGitPresentation());
     double? measured;
@@ -166,7 +177,6 @@ void main() {
     testWidgets(
       'native ${history ? 'history' : 'dialog'} header contains fallback title metrics',
       (tester) async {
-        await tester.runAsync(fonts);
         const title = 'سجل Git';
         final base = fixture.host(presentation: const YaruGitPresentation());
         final host = GitHost(
