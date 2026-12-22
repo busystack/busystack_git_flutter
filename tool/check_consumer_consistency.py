@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Verify the same reviewed shared source and native contract gates in both apps."""
+"""Verify shared source ownership and the native contract in resolved consumers."""
 import argparse
-import json
 from pathlib import Path
 import re
-import subprocess
-from tempfile import TemporaryDirectory
-from shared_source_archives import materialize, tree_digest
+from package_root import package_root
 
 def check_screen_ownership(source, location):
     # Match calls regardless of an import prefix. Shared layout primitives in
@@ -50,31 +47,26 @@ def check_feature_contracts(feature, native, presentation, workspace, messages):
 
 
 def main():
-    workspace = Path(__file__).resolve().parents[2]
-    shared = workspace / 'busystack_git_flutter'
+    shared = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--consumer', action='append', type=Path,
-                        help='Exact consumer checkout for an isolated CI/build workspace; default checks both hosts')
+                        help='Consumer checkout with an existing Pub resolution')
     args = parser.parse_args()
-    consumers = [p.resolve() for p in args.consumer] if args.consumer else [workspace / name for name in ['busymark', 'busyfiles']]
-    assert consumers and len(set(consumers)) == len(consumers), 'Consumer selection must be explicit and non-duplicated'
-    revision = subprocess.check_output(['git', '-C', str(shared), 'rev-parse', 'HEAD'], text=True).strip() if (shared / '.git').exists() else None
+    consumers = [p.resolve() for p in args.consumer or []]
+    assert len(set(consumers)) == len(consumers), 'Consumer selection must be non-duplicated'
     check_feature_contracts(*[(shared / path).read_text() for path in ['lib/src/feature.dart', 'lib/src/linux_native.dart', 'lib/src/presentation.dart', 'lib/src/workspace.dart', 'lib/src/messages.dart']])
-    archives, revisions = [], []
+    check_workspace_ownership((shared / 'lib/src/workspace.dart').read_text())
+    for path in (shared / 'lib/src').glob('*.dart'):
+        check_review_ownership(path.read_text(), path.name)
+
     for root in consumers:
         name = root.name
         assert name in ['busymark', 'busyfiles'], 'Unknown consumer checkout'
-        assert root.parent == workspace, 'Consumer must use this exact sibling shared source'
-        manifest = json.loads((root / 'tool/shared_dependencies.json').read_text())
-        pin = next(d for d in manifest['dependencies'] if d['name'] == shared.name)
-        if revision is not None:
-            assert pin['revision'] == revision, f'{name}: shared UI revision differs from reviewed HEAD'
-        assert tree_digest(shared) == pin['tree_sha256'], f'{name}: actual compiled shared tree differs from pinned archive'
-        revisions.append(pin['revision'])
-        # Check the same extraction contract used by clean consumer builds.
-        with TemporaryDirectory(prefix='shared-git-archive-') as temporary:
-            materialize(root, pin, Path(temporary) / shared.name)
-        archives.append(pin['sha256'])
+        config = root / '.dart_tool/package_config.json'
+        assert package_root(config, 'busystack_git_flutter') == shared, (
+            f'{name}: run this check from the shared UI resolved by the consumer'
+        )
+        package_root(config, 'busystack_git')
         libraries = root / ('lib' if name == 'busymark' else 'apps/busyfiles_ui/lib')
         for path in libraries.rglob('*.dart'):
             assert not re.search(r'class\s+Git(?:CommitView|BranchesView|LogView|DiffView|HistoricalChangeTree|IndexEditor|SidebarTab|ChangesView|ProjectHistoryView|FileHistoryView|AuthorIdentityDialog)\b', path.read_text()), f'{name}: duplicated shared Git workflow in {path}'
@@ -89,18 +81,11 @@ def main():
         for path in libraries.rglob('*.dart'):
             source = path.read_text()
             check_screen_ownership(source, f'{name}: {path}')
-        workspace_source = (shared / 'lib/src/workspace.dart').read_text()
-        check_workspace_ownership(workspace_source)
-        for path in (shared / 'lib/src').glob('*.dart'):
-            check_review_ownership(path.read_text(), path.name)
-
         assert f'--host-root {host}' in gate.read_text(), f'{name}: missing resolved host rendering audit'
-        assert 'check_consumer_consistency.py' in gate.read_text(), f'{name}: missing archive consistency gate'
+        assert 'check_consumer_consistency.py' in gate.read_text(), f'{name}: missing shared source consistency gate'
         contract = root / ('test/src/git/actions_native_contract_test.dart' if name == 'busymark' else 'apps/busyfiles_ui/test/git_actions_native_contract_test.dart')
         assert 'actionsPresentationContract(' in contract.read_text(), f'{name}: missing actual-host semantic regression'
-    assert len(set(archives)) == 1, 'Consumer source archives differ'
-    assert len(set(revisions)) == 1, 'Consumer shared revisions differ'
-    print(f'{len(consumers)} consumer(s) use {revisions[0]}, matching exact source trees, archives and native contract tests.')
+    print(f'Shared source ownership passed for {len(consumers)} resolved consumer(s).')
 
 
 if __name__ == '__main__':

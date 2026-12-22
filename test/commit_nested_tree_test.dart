@@ -56,6 +56,67 @@ final class _TreeClient extends FixtureClient {
 }
 
 void main() {
+  testWidgets('a folder action stages both UTF-8 and byte-only children', (
+    tester,
+  ) async {
+    final plain = RepoPath.text('café/ordinary.md');
+    final byteOnly = RepoPath([...RepoPath.text('café').bytes, 47, 255]);
+    final client = _TreeClient()
+      ..later = GitSnapshot(
+        repository: repo,
+        token: 'byte-paths',
+        indexToken: 'index',
+        changes: [
+          for (final path in [plain, byteOnly])
+            GitChange(path: path, index: '.', worktree: 'M'),
+        ],
+        operation: const RepositoryOperation(GitOperationKind.none),
+        observedAt: DateTime.utc(2026),
+      );
+    final base = host();
+    final configured = GitHost(
+      presentation: const TestGitPresentation(
+        entryActionPlacement: GitEntryActionPlacement.contextMenu,
+      ),
+      icons: base.icons,
+      present: base.present,
+      openDocument: base.openDocument,
+      prepareMutation: base.prepareMutation,
+      chooseDirectory: base.chooseDirectory,
+      notify: base.notify,
+      drafts: base.drafts,
+      presentMenu: (_, entries, {position}) async => 'stage',
+    );
+    final session = GitSession(
+      client: client,
+      repository: repo,
+      host: configured,
+    );
+    await session.start();
+    await tester.pumpWidget(
+      GitTestApp(
+        home: Scaffold(
+          body: GitHostScope(
+            host: configured,
+            child: GitChangeTree(session: session, onReview: (_) {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final folder = find.text('café');
+    expect(folder, findsOneWidget);
+    expect(find.text(r'caf\xc3\xa9'), findsNothing);
+    await tester.tap(folder, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    expect((client.mutations.single as StagePaths).paths.toSet(), {
+      plain,
+      byteOnly,
+    });
+    await tester.pumpWidget(const SizedBox());
+    session.dispose();
+  });
+
   for (final staged in [false, true]) {
     for (final target in ['one.md', 'chapter', 'Unstaged']) {
       for (final keyboard in [false, true]) {

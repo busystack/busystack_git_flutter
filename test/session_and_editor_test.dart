@@ -50,7 +50,43 @@ class PausedContentClient extends ControlledClient {
   }
 }
 
+class WatchingClient extends ControlledClient {
+  final invalidations = StreamController<void>.broadcast(sync: true);
+
+  @override
+  Stream<void> watch(RepositoryId repository) => invalidations.stream;
+}
+
 void main() {
+  test('a watch event during status schedules a fresh read', () async {
+    final client = WatchingClient();
+    final session = GitSession(client: client, repository: repo, host: host());
+    addTearDown(client.invalidations.close);
+    await session.start();
+    final stale = client.read = Completer<GitSnapshot>();
+    final pending = session.refresh();
+    client.invalidations.add(null);
+    final fresh = client.read = Completer<GitSnapshot>();
+    client.state = GitSnapshot(
+      repository: repo,
+      token: 'updated',
+      indexToken: 'new-index',
+      changes: [],
+      operation: const RepositoryOperation(GitOperationKind.none),
+      observedAt: DateTime.utc(2026),
+    );
+    stale.complete(snapshot());
+    await pending;
+    expect(client.statusReads, 3);
+    final reread = session.refresh();
+    fresh.complete(client.state!);
+    await reread;
+    expect(session.snapshot, same(client.state));
+    session.dispose();
+    await session.refresh();
+    expect(client.statusReads, 3);
+  });
+
   testWidgets(
     'a repository refresh during content loading keeps staging stale',
     (tester) async {

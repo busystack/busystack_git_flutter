@@ -1,11 +1,30 @@
 #!/usr/bin/env python3
 """Adversarial ownership checks; no Flutter rendering or source allowlists."""
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from check_consumer_consistency import check_screen_ownership, check_workspace_ownership, check_review_ownership, check_feature_contracts
+from package_root import package_root
 
 
 class OwnershipTest(unittest.TestCase):
+    def test_package_config_resolves_absolute_and_relative_file_uris(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = root / '.dart_tool/package_config.json'
+            config.parent.mkdir()
+            package = root / 'shared package'
+            package.mkdir()
+            for uri in [package.as_uri(), '../shared%20package']:
+                with self.subTest(uri=uri):
+                    config.write_text(json.dumps({
+                        'packages': [{'name': 'busystack_git', 'rootUri': uri}],
+                    }))
+                    self.assertEqual(package_root(config, 'busystack_git'), package)
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                package_root(config, 'nonexistent_package')
+
     def test_navigation_geometry_captions_and_dismissal_reject_regressions(self):
         root = Path(__file__).resolve().parents[1]
         inputs = [(root / path).read_text() for path in ['lib/src/feature.dart', 'lib/src/linux_native.dart', 'lib/src/presentation.dart', 'lib/src/workspace.dart', 'lib/src/messages.dart']]
